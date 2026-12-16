@@ -1,0 +1,59 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Unzip
+        run: |
+          shopt -s nullglob
+          zips=(mammoth_pl*.zip)
+          if [ ${#zips[@]} -gt 1 ]; then
+            echo "::error::Репозиторийде тек бір mammoth_pl*.zip болуы керек: ${zips[*]}"
+            exit 1
+          fi
+          if [ ${#zips[@]} -eq 1 ]; then
+            rm -rf work
+            unzip -q "${zips[0]}" -d work
+            pom=$(find work -name pom.xml -not -path '*/__MACOSX/*' | head -n 1)
+          else
+            pom=$(find . -maxdepth 1 -name pom.xml)
+          fi
+          if [ -z "$pom" ]; then
+            echo "::error::mammoth_pl.zip немесе pom.xml табылмады"
+            exit 1
+          fi
+          echo "PROJECT=$(dirname "$pom")" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Resource pack
+        run: |
+          mkdir -p dist
+          out="$PWD/dist"
+          cd "$PROJECT"
+          python3 tools/convert.py
+          (cd resourcepack && zip -qr "$out/mammoth_pack.zip" .)
+          sha1sum "$out/mammoth_pack.zip" | cut -d' ' -f1 > "$out/mammoth_pack.sha1"
+
+      - name: Plugin
+        run: |
+          mvn -B -ntp -f "$PROJECT/pom.xml" package
+          cp "$PROJECT"/target/Mammoth-*.jar dist/
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Mammoth
+          path: dist/
+          if-no-files-found: error
